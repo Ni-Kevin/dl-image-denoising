@@ -1,7 +1,7 @@
 """Datasets for synthetic grayscale image denoising (Task A).
 
-Training data: BSDS500 train split (200 images).
-Validation:    BSDS500 val split (100 images).
+Training data: BSDS500 train+test split (400 images).
+Validation:    val_holdout (32 images).
 Test:          Set12 (12 images) and BSD68 (68 images).
 
 Images are loaded as grayscale, converted to ``float32`` in ``[0, 1]`` and
@@ -14,6 +14,7 @@ images with a deterministic noise realisation.
 from __future__ import annotations
 
 import random
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -80,7 +81,10 @@ class TrainDenoiseDataset(Dataset):
     every access, so each epoch sees new noise realisations.
 
     Args:
-        root: Directory with clean training images.
+        root: Directory with clean training images, or a sequence of
+            directories (e.g. the BSDS500 train and test splits for the
+            standard 400-image DnCNN training set). Each directory is sorted
+            individually; the combined order follows the given roots.
         sigma: Gaussian noise level in 8-bit units.
         patch_size: Spatial size of the random training patches.
         augment: Apply random crop, flips and rotations. Disable only for
@@ -93,12 +97,17 @@ class TrainDenoiseDataset(Dataset):
 
     def __init__(
         self,
-        root: str | Path,
+        root: str | Path | Sequence[str | Path],
         sigma: float = 25.0,
         patch_size: int = 64,
         augment: bool = True,
     ) -> None:
-        self.files = list_images(root)
+        roots = [root] if isinstance(root, (str, Path)) else list(root)
+        if not roots:
+            raise ValueError("at least one training root is required")
+        self.files = [
+            path for train_root in roots for path in list_images(train_root)
+        ]
         self.sigma = float(sigma)
         self.patch_size = int(patch_size)
         self.augment = bool(augment)

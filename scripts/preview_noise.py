@@ -2,8 +2,8 @@
 """Create the Task A noise preview figure and print sanity statistics.
 
 For one image the script saves a grid (clean, Gaussian 15/25/50, Poisson,
-JPEG). For all Set12 images (or the BSDS500 val split as fallback) it prints
-the empirical noise standard deviation and the input PSNR.
+JPEG). For all Set12 images (or the clean BSDS500 val_holdout split as
+fallback) it prints the empirical noise standard deviation and the input PSNR.
 
 Expected Gaussian input PSNR:
     sigma=15 -> 24.61 dB, sigma=25 -> 20.17 dB, sigma=50 -> 14.15 dB
@@ -158,9 +158,11 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    # Prefer Set12 for the preview; fall back to the BSDS500 val split if the
-    # test sets have not been downloaded yet.
+    # Prefer Set12 for the preview; fall back to the clean BSDS500 val_holdout
+    # split (and then the full val split) if the test sets are not available.
     test_dir = args.data_root / "Set12"
+    if not test_dir.is_dir():
+        test_dir = args.data_root / "bsd500" / "val_holdout"
     if not test_dir.is_dir():
         test_dir = args.data_root / "bsd500" / "val"
     try:

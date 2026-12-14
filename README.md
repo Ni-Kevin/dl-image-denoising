@@ -8,13 +8,17 @@ Synthetic grayscale denoising with additive white Gaussian noise (AWGN),
 following the standard DnCNN setup. Three fixed noise levels are used:
 **sigma = 15, 25, 50** (in 8-bit intensity units).
 
+Training follows the standard DnCNN Train400 setup: **BSDS500 train + test
+(400 images)**. Validation uses the **32 BSDS500 val images that are not in
+BSD68**, and test uses Set12 and BSD68.
+
 ### Project structure
 
 | Path | Purpose |
 | --- | --- |
 | `src/noise.py` | Gaussian, Poisson and JPEG noise; deterministic seeding |
 | `src/data.py` | Training/evaluation datasets, image loading, padding helper |
-| `scripts/download_data.py` | Downloads and verifies BSDS500, Set12 and BSD68 |
+| `scripts/download_data.py` | Downloads BSDS500 (train/val/test), Set12 and BSD68; builds `val_holdout` |
 | `scripts/preview_noise.py` | Noise preview figure and calibration statistics |
 | `figures/noise_preview.png` | Generated comparison figure for the report |
 | `data/` | Downloaded images (git-ignored) |
@@ -34,22 +38,29 @@ pip install -r requirements.txt
 python scripts/download_data.py
 ```
 
-The script downloads BSDS500 and the Set12/BSD68 test sets, verifies the
-image counts and is safe to rerun (existing files are skipped, unreadable
-files are removed so a rerun repairs them). Data is stored in `data/`
-(git-ignored):
+The script downloads BSDS500 (train, val and test) and the Set12/BSD68 test
+sets, verifies the image counts and is safe to rerun (existing files are
+skipped, unreadable files are removed so a rerun repairs them). Data is
+stored in `data/` (git-ignored):
 
 ```
 data/
-  bsd500/train/   200 images   training
-  bsd500/val/     100 images   validation
-  Set12/           12 images   test
-  BSD68/           68 images   test
-  raw/                         downloaded archives
+  bsd500/train/       200 images   training
+  bsd500/test/        200 images   extra training (DnCNN Train400)
+  bsd500/val/         100 images   source of BSD68; not for validation
+  bsd500/val_holdout/  32 images   validation
+  Set12/               12 images   test
+  BSD68/               68 images   test
+  raw/                             downloaded archives
 ```
 
-Validation uses the BSDS500 *val* split, test uses Set12/BSD68 (both are
-separate from the training images, so there is no test leakage).
+**Why `val_holdout`?** BSD68 is a subset of the BSDS500 *val* split, so using
+the full val split for model selection would leak test images. The download
+script identifies the 68 BSD68 images by content and copies the remaining
+32 val images into `bsd500/val_holdout`. Use only `val_holdout` for
+validation; `bsd500/val` is kept as the source of BSD68. Training on
+`bsd500/train` + `bsd500/test` (400 images) and testing on Set12/BSD68 is
+disjoint from this validation split.
 
 ### Noise model
 
@@ -86,11 +97,16 @@ noisy = add_noise(clean, "jpeg", quality=50)
 from torch.utils.data import DataLoader
 from src.data import TrainDenoiseDataset, EvalDenoiseDataset, pad_to_multiple
 
-train_set = TrainDenoiseDataset("data/bsd500/train", sigma=25, patch_size=64)
+train_set = TrainDenoiseDataset(
+    ["data/bsd500/train", "data/bsd500/test"],  # 400 images (DnCNN Train400)
+    sigma=25,
+    patch_size=64,
+)
 train_loader = DataLoader(train_set, batch_size=16, shuffle=True)
 for noisy, clean in train_loader:      # (B, 1, 64, 64), float32
     ...
 
+val_set = EvalDenoiseDataset("data/bsd500/val_holdout", sigma=25, seed=0)
 test_set = EvalDenoiseDataset("data/Set12", sigma=25, seed=0)
 noisy, clean = test_set[0]
 test_set.files                          # sorted Path objects, e.g. for logging
@@ -108,12 +124,16 @@ padded = pad_to_multiple(noisy.unsqueeze(0))   # reflect-pad to a multiple of 8
 
 - `P` is `patch_size` with the default `augment=True`; with `augment=False`
   the training dataset returns full `(1, H, W)` images.
+- `TrainDenoiseDataset` accepts one directory or a sequence of directories.
+  With `["data/bsd500/train", "data/bsd500/test"]` it yields 400 images.
 - Both datasets add noise on the fly; no noisy images are stored on disk.
 - `EvalDenoiseDataset.files` is the sorted list of `Path` objects and matches
   the order of the dataset (use `shuffle=False`). Use `path.name` for the
   plain file name.
 - Both datasets expose `.sigma`; `EvalDenoiseDataset` also keeps `.seed`.
-- Default collate works unchanged: `for noisy, clean in loader:`.
+- Default collate works for fixed-size training patches. Full evaluation
+  images have different sizes (Set12 256/512, BSD68 481x321), so evaluate
+  them with `batch_size=1` or a custom `collate_fn`.
 
 ### Training integration
 
@@ -132,7 +152,11 @@ torch.manual_seed(0)
 np.random.seed(0)
 random.seed(0)
 
-train_set = TrainDenoiseDataset("data/bsd500/train", sigma=25, patch_size=64)
+train_set = TrainDenoiseDataset(
+    ["data/bsd500/train", "data/bsd500/test"],
+    sigma=25,
+    patch_size=64,
+)
 train_loader = DataLoader(
     train_set, batch_size=16, shuffle=True, num_workers=4
 )
@@ -144,8 +168,9 @@ On Windows, wrap multi-worker `DataLoader` code in
 ### Evaluation protocol (Task C)
 
 - Use `EvalDenoiseDataset` with the **same `seed` for every model**.
-- For validation use `EvalDenoiseDataset("data/bsd500/val", sigma=...)`
-  (optionally a fixed subset) and keep Set12/BSD68 untouched.
+- For validation use `EvalDenoiseDataset("data/bsd500/val_holdout", sigma=...)`
+  and keep Set12/BSD68 untouched. Do **not** use `data/bsd500/val` for model
+  selection: it contains the 68 BSD68 test images.
 - Iterate with `shuffle=False`; `test_set.files` gives the matching names.
 - Add noise only through the dataset (or `add_gaussian(..., generator=...)`);
   never use an unseeded RNG.
@@ -180,7 +205,10 @@ university cluster.
 
 ### Do / Don't
 
-- **Do** keep `bsd500/val` as validation and Set12/BSD68 as test.
+- **Do** train on `bsd500/train` + `bsd500/test` (400 images).
+- **Do** use `bsd500/val_holdout` as validation and Set12/BSD68 as test.
+- **Don't** use `bsd500/val` for validation or hyperparameter tuning; it is
+  the source of the 68 BSD68 test images.
 - **Don't** tune hyperparameters on Set12/BSD68.
 - **Don't** regenerate the evaluation noise between models; keep `seed` fixed.
 - **Don't** resize test images before evaluation; pad and crop instead.
