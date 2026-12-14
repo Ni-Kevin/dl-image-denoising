@@ -30,7 +30,7 @@ import matplotlib.pyplot as plt
 import torch
 
 from src.data import list_images, load_image
-from src.noise import add_gaussian, add_jpeg, add_poisson, stable_seed
+from src.noise import INTENSITY_SCALE, add_gaussian, add_jpeg, add_poisson, stable_seed
 
 SIGMAS = (15, 25, 50)
 POISSON_PEAK = 30
@@ -38,26 +38,34 @@ JPEG_QUALITY = 50
 
 
 def psnr(clean: torch.Tensor, noisy: torch.Tensor) -> float:
+    """PSNR in dB for tensors in ``[0, 1]`` (peak value 1.0)."""
     mse = torch.mean((clean - noisy) ** 2).item()
     return float("inf") if mse == 0.0 else 10.0 * math.log10(1.0 / mse)
 
 
 def noise_std(clean: torch.Tensor, noisy: torch.Tensor) -> float:
     """Empirical noise standard deviation in 8-bit intensity units."""
-    return (noisy - clean).std().item() * 255.0
+    return (noisy - clean).std().item() * INTENSITY_SCALE
 
 
 def gaussian_variant(clean: torch.Tensor, sigma: int, name: str) -> torch.Tensor:
+    """Deterministic Gaussian noise, using the eval convention with seed 0.
+
+    This matches ``EvalDenoiseDataset(..., sigma=sigma, seed=0)``, so the
+    preview shows the same noise realisation that the evaluated models see.
+    """
     generator = torch.Generator()
-    generator.manual_seed(stable_seed(name, "gaussian", sigma))
+    generator.manual_seed(stable_seed(name, sigma, 0))
     return add_gaussian(clean, sigma, generator=generator)
 
 
 def poisson_variant(clean: torch.Tensor, name: str) -> torch.Tensor:
+    """Deterministic Poisson-like noise for one image name."""
     return add_poisson(clean, POISSON_PEAK, seed=stable_seed(name, "poisson"))
 
 
 def make_variants(clean: torch.Tensor, name: str) -> list[tuple[str, torch.Tensor]]:
+    """Build all preview variants as ``(title, image)`` pairs."""
     variants = [("clean", clean)]
     for sigma in SIGMAS:
         variants.append(
@@ -68,7 +76,12 @@ def make_variants(clean: torch.Tensor, name: str) -> list[tuple[str, torch.Tenso
     return variants
 
 
-def save_figure(variants: list[tuple[str, torch.Tensor]], clean: torch.Tensor, out: Path) -> None:
+def save_figure(
+    variants: list[tuple[str, torch.Tensor]],
+    clean: torch.Tensor,
+    out: Path,
+) -> None:
+    """Save a grid of clean/noisy variants with per-variant PSNR."""
     columns = 3
     rows = math.ceil(len(variants) / columns)
     figure, axes = plt.subplots(rows, columns, figsize=(4 * columns, 4 * rows))
@@ -90,6 +103,11 @@ def save_figure(variants: list[tuple[str, torch.Tensor]], clean: torch.Tensor, o
 
 
 def print_stats(files: list[Path]) -> None:
+    """Print mean noise std and input PSNR over all test images.
+
+    Averaging over the whole test set is more stable than a single image and
+    makes the calibration numbers directly usable in the report.
+    """
     print(f"\nSanity statistics over {len(files)} image(s) from {files[0].parent}")
     print(f"{'variant':<24}{'noise std (0-255)':>20}{'PSNR (dB)':>14}")
     print("-" * 58)
@@ -128,6 +146,7 @@ def print_stats(files: list[Path]) -> None:
 
 
 def main() -> None:
+    """Create the figure and print the calibration table."""
     default_data = REPO_ROOT / "data"
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-root", type=Path, default=default_data)
@@ -139,6 +158,8 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    # Prefer Set12 for the preview; fall back to the BSDS500 val split if the
+    # test sets have not been downloaded yet.
     test_dir = args.data_root / "Set12"
     if not test_dir.is_dir():
         test_dir = args.data_root / "bsd500" / "val"
