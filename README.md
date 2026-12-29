@@ -18,6 +18,7 @@ BSD68**, and test uses Set12 and BSD68.
 | --- | --- |
 | `src/noise.py` | Gaussian, Poisson and JPEG noise; deterministic seeding |
 | `src/data.py` | Training/evaluation datasets, image loading, padding helper |
+| `src/model.py` | DnCNN denoiser with residual learning |
 | `scripts/download_data.py` | Downloads BSDS500 (train/val/test), Set12 and BSD68; builds `val_holdout` |
 | `scripts/preview_noise.py` | Noise preview figure and calibration statistics |
 | `figures/noise_preview.png` | Generated comparison figure for the report |
@@ -134,6 +135,27 @@ padded = pad_to_multiple(noisy.unsqueeze(0))   # reflect-pad to a multiple of 8
 - Default collate works for fixed-size training patches. Full evaluation
   images have different sizes (Set12 256/512, BSD68 481x321), so evaluate
   them with `batch_size=1` or a custom `collate_fn`.
+
+### Model
+
+`src/model.py` implements the 17-layer DnCNN denoiser with residual
+learning (Zhang et al., 2017): Conv+ReLU, fifteen Conv+BN+ReLU blocks, and a
+final Conv predicting the noise residual ``f(y)``; the clean estimate is
+``y - f(y)`` (not clipped inside the model; clip before metrics).
+
+```python
+import torch
+from src.model import DnCNN
+from src.data import pad_to_multiple
+
+model = DnCNN()                          # 17 layers, 64 channels (557,057 params)
+noisy = torch.rand(1, 1, 64, 64)         # (B, 1, H, W), float32 in [0, 1]
+x_hat = model(noisy)                     # same shape, unclipped
+
+# Full-image inference: pad to multiple of 8, forward, crop back
+padded = pad_to_multiple(noisy)          # (B, 1, H', W')
+out = model(padded)[..., :64, :64]
+```
 
 ### Training integration
 
