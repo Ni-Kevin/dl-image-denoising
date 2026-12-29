@@ -19,9 +19,11 @@ BSD68**, and test uses Set12 and BSD68.
 | `src/noise.py` | Gaussian, Poisson and JPEG noise; deterministic seeding |
 | `src/data.py` | Training/evaluation datasets, image loading, padding helper |
 | `src/model.py` | DnCNN denoiser with residual learning |
+| `src/inference.py` | Shared full-image inference protocol (`denoise_image`, `resolve_device`) |
 | `scripts/download_data.py` | Downloads BSDS500 (train/val/test), Set12 and BSD68; builds `val_holdout` |
 | `scripts/preview_noise.py` | Noise preview figure and calibration statistics |
 | `scripts/train.py` | DnCNN training per sigma with `val_holdout` model selection |
+| `scripts/evaluate.py` | PSNR/SSIM evaluation, noise-type generalization, efficiency, examples |
 | `figures/noise_preview.png` | Generated comparison figure for the report |
 | `data/` | Downloaded images (git-ignored) |
 
@@ -215,7 +217,33 @@ checkpoints/sigma<sigma>/log.csv   # epoch, lr, train_mse, train_psnr, val_psnr,
 `val_psnr` and the training `args`. Training needs a GPU (cluster/Colab);
 `--device auto` prefers CUDA, then MPS, then CPU.
 
-### Evaluation protocol (Task C)
+### Evaluation (Task C)
+
+```bash
+# Gaussian test metrics on all default sets (val_holdout, Set12, BSD68)
+python scripts/evaluate.py --checkpoint checkpoints/sigma25/best.pt
+
+# Noise-type generalization + qualitative grid for the first 3 images
+python scripts/evaluate.py --checkpoint checkpoints/sigma25/best.pt \
+    --noise-types gaussian poisson jpeg --examples 3
+
+# Evaluate a model at a different Gaussian noise level (noise-level ablation)
+python scripts/evaluate.py --checkpoint checkpoints/sigma25/best.pt \
+    --sigma 50 --output results/sigma25_at_sigma50.json
+```
+
+The script reports input (noisy) PSNR, model PSNR and SSIM (torchmetrics,
+`data_range=1.0`), per-image latency/throughput and parameter count, and
+saves per-image metrics plus the summary to
+`results/<checkpoint-dir>_<checkpoint-name>_eval.json` (override with
+`--output`). `--examples N` saves
+`results/examples_<checkpoint-dir>_<set>_<noise>.png` showing clean, noisy,
+denoised and absolute error for the first N images of the first set.
+Gaussian noise uses `EvalDenoiseDataset` with `--seed` (default 0);
+Poisson (`peak=30`) and JPEG (`quality=50`) corruptions are seeded from
+`(file name, noise type, seed)`. `results/` is git-ignored.
+
+Protocol rules:
 
 - Use `EvalDenoiseDataset` with the **same `seed` for every model**.
 - For validation use `EvalDenoiseDataset("data/bsd500/val_holdout", sigma=...)`
