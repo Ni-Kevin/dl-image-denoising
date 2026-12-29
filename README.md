@@ -18,8 +18,12 @@ BSD68**, and test uses Set12 and BSD68.
 | --- | --- |
 | `src/noise.py` | Gaussian, Poisson and JPEG noise; deterministic seeding |
 | `src/data.py` | Training/evaluation datasets, image loading, padding helper |
+| `src/nafnet.py` | NAFNet denoiser for grayscale images |
+| `src/nafnet_inference.py` | NAFNet full-image inference protocol (`denoise_image`, `resolve_device`) |
 | `scripts/download_data.py` | Downloads BSDS500 (train/val/test), Set12 and BSD68; builds `val_holdout` |
 | `scripts/preview_noise.py` | Noise preview figure and calibration statistics |
+| `scripts/train_nafnet.py` | NAFNet training per sigma with `val_holdout` model selection |
+| `scripts/evaluate_nafnet.py` | NAFNet PSNR/SSIM evaluation, noise-type generalization, efficiency, examples |
 | `figures/noise_preview.png` | Generated comparison figure for the report |
 | `data/` | Downloaded images (git-ignored) |
 
@@ -165,6 +169,59 @@ train_loader = DataLoader(
 On Windows, wrap multi-worker `DataLoader` code in
 `if __name__ == "__main__":` (standard PyTorch requirement).
 
+### NAFNet denoiser (Task B)
+
+`src/nafnet.py` implements a self-contained NAFNet (Chen et al., ECCV 2022)
+with LayerNorm, SimpleGate, simplified channel attention and learnable
+residual scaling. The default configuration is compact for our 400 training
+images: `width=32`, `enc_blk_nums=[1, 1, 1, 1]`, `middle_blk_num=1`,
+`dec_blk_nums=[1, 1, 1, 1]`. All architecture values are configurable via the
+training CLI.
+
+The model takes grayscale `(B, 1, H, W)` tensors and returns an unclipped
+estimate of the same shape. It downsamples by 16, so `padder_size = 16`;
+full-image inference uses reflect padding to a multiple of 16, crops back to
+`H, W` and clips the output to `[0, 1]` (see `src/nafnet_inference.py`).
+Training patches must therefore have a size divisible by 16.
+
+```bash
+# Compact default configuration
+python scripts/train_nafnet.py --sigma 25 --device cuda
+
+# Larger configuration (optional)
+python scripts/train_nafnet.py --sigma 25 --device cuda \
+    --width 64 --enc-blocks 2 2 4 8 --middle-blocks 12 --dec-blocks 2 2 2 2
+```
+
+Training uses `bsd500/train` + `bsd500/test` (400 images), random patches
+(default 128, batch size 8) with fresh Gaussian noise, AdamW with cosine
+annealing and an L1 loss (configurable with `--loss mse`). Validation runs on
+`bsd500/val_holdout` with the fixed evaluation noise (`seed=0`) using the same
+full-image protocol as evaluation. Set12 and BSD68 are never used here.
+
+Outputs (git-ignored):
+
+```
+checkpoints/nafnet/sigma<sigma>/best.pt   # best validation PSNR
+checkpoints/nafnet/sigma<sigma>/last.pt   # final epoch
+checkpoints/nafnet/sigma<sigma>/log.csv   # epoch, lr, train_mse, train_psnr, val_psnr, seconds
+```
+
+Checkpoints follow the project format: `model` (`"NAFNet"`), `model_kwargs`,
+`sigma`, `epoch`, `val_psnr`, `model_state_dict`, `optimizer_state_dict` and
+the training `args`.
+
+```bash
+python scripts/evaluate_nafnet.py --checkpoint checkpoints/nafnet/sigma25/best.pt
+python scripts/evaluate_nafnet.py --checkpoint checkpoints/nafnet/sigma25/best.pt \
+    --noise-types gaussian poisson jpeg --examples 3
+```
+
+The evaluation script uses the same sets, deterministic noise seeds, metrics,
+JSON summary and efficiency measurements as the Task C protocol. Default
+output names are prefixed with `nafnet_` to avoid collisions with other model
+families.
+
 ### Evaluation protocol (Task C)
 
 - Use `EvalDenoiseDataset` with the **same `seed` for every model**.
@@ -219,3 +276,5 @@ university cluster.
 - BSDS500: <https://www2.eecs.berkeley.edu/Research/Projects/CS/vision/grouping/BSR/>
 - Set12 / BSD68 (grayscale test sets): <https://github.com/cszn/DnCNN/tree/master/testsets>
 - DnCNN: Zhang et al., *Beyond a Gaussian Denoiser*, IEEE TIP 2017.
+- NAFNet: Chen et al., *Simple Baselines for Image Restoration*, ECCV 2022
+  (<https://arxiv.org/abs/2204.04676>).
