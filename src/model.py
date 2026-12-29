@@ -71,18 +71,21 @@ class DnCNN(nn.Module):
         self._init_weights()
 
     def _init_weights(self) -> None:
-        """Kaiming-normal initialisation for convolutions (ReLU networks).
+        """Kaiming-normal initialisation with an identity start.
 
-        Bias terms are zero; BatchNorm keeps PyTorch defaults (weight 1,
-        bias 0). This matches the standard DnCNN initialisation.
+        Hidden convolutions use fan-in Kaiming normal init (ReLU); biases are
+        zero and BatchNorm keeps PyTorch defaults (weight 1, bias 0). The
+        final convolution is zero-initialised so the network starts as the
+        identity mapping ``x_hat = noisy``: early training is stable because
+        the initial residual is zero, and gradients still reach the output
+        layer on the first step.
         """
         for module in self.modules():
             if isinstance(module, nn.Conv2d):
-                nn.init.kaiming_normal_(
-                    module.weight, mode="fan_out", nonlinearity="relu"
-                )
+                nn.init.kaiming_normal_(module.weight, nonlinearity="relu")
                 if module.bias is not None:
                     nn.init.zeros_(module.bias)
+        nn.init.zeros_(self.layers[-1].weight)
 
     def residual(self, noisy: torch.Tensor) -> torch.Tensor:
         """Predict the noise residual ``f(noisy)`` of shape ``(B, 1, H, W)``."""

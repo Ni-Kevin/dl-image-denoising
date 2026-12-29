@@ -21,6 +21,7 @@ BSD68**, and test uses Set12 and BSD68.
 | `src/model.py` | DnCNN denoiser with residual learning |
 | `scripts/download_data.py` | Downloads BSDS500 (train/val/test), Set12 and BSD68; builds `val_holdout` |
 | `scripts/preview_noise.py` | Noise preview figure and calibration statistics |
+| `scripts/train.py` | DnCNN training per sigma with `val_holdout` model selection |
 | `figures/noise_preview.png` | Generated comparison figure for the report |
 | `data/` | Downloaded images (git-ignored) |
 
@@ -186,6 +187,33 @@ train_loader = DataLoader(
 
 On Windows, wrap multi-worker `DataLoader` code in
 `if __name__ == "__main__":` (standard PyTorch requirement).
+
+### Training (Task B)
+
+```bash
+python scripts/train.py --sigma 15 --device cuda
+python scripts/train.py --sigma 25 --device cuda
+python scripts/train.py --sigma 50 --device cuda
+```
+
+Trains one DnCNN per sigma on `bsd500/train` + `bsd500/test` (400 images)
+with random 64x64 patches, batch 16, Adam (`lr = 1e-3`, decayed x0.1 at 60%
+and 80% of training) and 100 epochs by default. Every epoch validates on
+`val_holdout` with the fixed evaluation noise (`seed=0`) using the full-image
+protocol (pad to multiple of 8, crop, clip to `[0, 1]`) and selects the best
+checkpoint by mean validation PSNR. Set12 and BSD68 are never used here.
+
+Outputs (git-ignored):
+
+```
+checkpoints/sigma<sigma>/best.pt   # best validation PSNR
+checkpoints/sigma<sigma>/last.pt   # final epoch
+checkpoints/sigma<sigma>/log.csv   # epoch, lr, train_mse, train_psnr, val_psnr, seconds
+```
+
+`best.pt` contains `model_state_dict`, `model_kwargs`, `sigma`, `epoch`,
+`val_psnr` and the training `args`. Training needs a GPU (cluster/Colab);
+`--device auto` prefers CUDA, then MPS, then CPU.
 
 ### Evaluation protocol (Task C)
 
